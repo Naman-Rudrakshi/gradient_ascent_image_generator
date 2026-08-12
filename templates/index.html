@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Class Visualization — Activation Maximization</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Class Visualization</h1>
+    <p class="subtitle">Activation maximization on a frozen ImageNet model — a Fourier-parameterized, color-decorrelated image is optimized, not raw pixels.</p>
+  </header>
+
+  <main>
+    <section class="controls">
+      <div class="field">
+        <label for="class-input">Target class</label>
+        <input type="text" id="class-input" list="class-list" placeholder="Start typing a class name…" autocomplete="off">
+        <datalist id="class-list"></datalist>
+        <div class="hint" id="class-hint">Loading classes…</div>
+      </div>
+
+      <div class="field-row">
+        <div class="field">
+          <label for="seed">Seed</label>
+          <input type="number" id="seed" value="0" step="1">
+        </div>
+        <div class="field">
+          <label for="iterations">Iterations</label>
+          <input type="number" id="iterations" value="300" min="1" max="2000" step="1">
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="lr">Learning rate: <span id="lr-value">0.05</span></label>
+        <input type="range" id="lr" min="0.001" max="0.3" step="0.001" value="0.05">
+      </div>
+
+      <div class="field-row">
+        <div class="field toggle-field">
+          <label for="transforms-enabled">
+            <input type="checkbox" id="transforms-enabled" checked>
+            Transform robustness
+          </label>
+        </div>
+        <div class="field toggle-field">
+          <label for="grayscale">
+            <input type="checkbox" id="grayscale">
+            Grayscale
+          </label>
+        </div>
+      </div>
+
+      <div class="field-row">
+        <div class="field toggle-field">
+          <label for="blur-enabled">
+            <input type="checkbox" id="blur-enabled">
+            Gaussian blur (light, optional)
+          </label>
+        </div>
+        <div class="field">
+          <label for="blur-sigma">Blur sigma: <span id="blur-sigma-value">0.5</span></label>
+          <input type="range" id="blur-sigma" min="0.05" max="3" step="0.05" value="0.5">
+        </div>
+      </div>
+
+      <details class="advanced">
+        <summary>Advanced options</summary>
+        <div class="field-row">
+          <div class="field">
+            <label for="tv-weight">TV penalty: <span id="tv-weight-value">0.0000</span></label>
+            <input type="range" id="tv-weight" min="0" max="0.02" step="0.0005" value="0">
+          </div>
+          <div class="field">
+            <label for="l2-weight">L2 penalty: <span id="l2-weight-value">0.0000</span></label>
+            <input type="range" id="l2-weight" min="0" max="0.02" step="0.0005" value="0">
+          </div>
+        </div>
+      </details>
+
+      <div class="button-row">
+        <button id="generate-btn" class="primary">Generate</button>
+        <button id="stop-btn" disabled>Stop</button>
+      </div>
+
+      <div class="error" id="error-box" hidden></div>
+    </section>
+
+    <section class="viz">
+      <div class="canvas-wrap">
+        <canvas id="canvas" width="336" height="336"></canvas>
+        <div class="canvas-status" id="canvas-status">Idle</div>
+      </div>
+
+      <div class="readout">
+        <div class="stat">
+          <span class="stat-label">Iteration</span>
+          <span class="stat-value" id="stat-iter">–</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Loss</span>
+          <span class="stat-value" id="stat-loss">–</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Target prob.</span>
+          <span class="stat-value" id="stat-target-prob">–</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Top-1 prediction</span>
+          <span class="stat-value" id="stat-top1">–</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span id="model-name"></span>
+  </footer>
+</div>
+
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
