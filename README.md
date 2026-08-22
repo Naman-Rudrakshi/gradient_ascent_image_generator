@@ -135,13 +135,140 @@ Both use the same ImageNet-1000 class ordering, so no other code changes are
 needed beyond the model/weights swap — `/classes` will automatically reflect
 whichever model is active.
 
+## The "naman" class
+
+### Motivation
+
+This started as an art project as much as an engineering one: an attempt to
+represent *me* — both abstractly and literally — through the lens of a
+frozen ImageNet classifier fine-tuned on photos I consider representative of
+myself. Those photos aren't just portraits; they span several very different
+categories (posed portraits, biking, art, food, being outside) that don't
+share an obvious common *subject*, only a common source: me, and what I chose
+to point a camera at. The interesting question wasn't "can a model recognize
+my face" — it's what visual through-line, if any, a CNN finds across such a
+heterogeneous personal collection. Since the fine-tuning objective is a
+literal similarity in feature space, not an appeal to meaning, whatever the
+model converges on is a genuine (if narrow) answer to "what do these photos
+that represent me actually have in common, visually" — which is not
+necessarily the same thing a person would say. That gap between the
+optimized signal and the intended sentiment is itself part of the piece;
+see **What the model actually learned** below.
+
+### How it's trained
+
+`train_naman_classifier.py` trains a *linear probe*, not a full fine-tune:
+
+- The backbone (all conv/inception layers) and the original 1000-class `fc`
+  layer are **never modified** — only a new `Linear(1024, 1)` "naman head" is
+  trained on top of the backbone's frozen penultimate features. This can't
+  catastrophically forget any of the original 1000 classes, since their
+  weights are never written to.
+- The naman head's output is concatenated onto the original 1000 logits
+  (`naman_class.py`'s `AugmentedFC`, which replaces `model.fc`) to form a
+  1001-way output, and trained with full 1001-way cross-entropy — so its
+  logit scale is calibrated directly against the real ImageNet logits rather
+  than trained as an isolated binary classifier.
+- **Data**: every folder under `training_data/` except `training_data/not_naman/`
+  is pooled together as positive "naman" examples — `naman_portraits/`,
+  `biking/`, `art/`, `food/`, `outside/` (208 photos total); the folder name
+  beyond that distinction carries no separate meaning, they're all "photos
+  representative of me." `training_data/not_naman/` (50 photos) is the
+  dedicated negative/counter-example class.
+- Since there's no ground-truth ImageNet label for the negative photos, each
+  one's training target is the *frozen backbone's own top-1 guess for it*
+  (e.g. "menu", "web site", "comic book") computed once before the naman
+  head exists. With everything but the naman head frozen, minimizing
+  cross-entropy against that pseudo-label has only one degree of freedom —
+  it just pushes the naman logit down whenever the model assigns it nonzero
+  probability on a non-naman photo.
+- 80/20 train/test split, seeded for reproducibility: 166/42 positive,
+  40/10 negative.
+- The positive pool outnumbers the negative pool roughly 4:1, so each
+  negative example's loss is weighted up by that ratio during training —
+  otherwise the head just learns to favor naman regardless of content.
+- Adam with a small weight decay (0.03): with the training set fully
+  separable, unregularized logistic regression lets the decision boundary's
+  weight vector grow unboundedly past 100% train accuracy, producing
+  overconfident predictions on unrelated photos. Weight decay counteracts
+  that (see below — it only helps partially, which turned out to be
+  informative in its own right).
+
+### Results (`metrics/naman_finetune_metrics.csv`)
+
+| split | n_naman | n_negative | accuracy | precision | recall | f1 |
+|---|---|---|---|---|---|---|
+| train | 166 | 40 | 0.9515 | 0.9432 | 1.0 | 0.9708 |
+| test | 42 | 10 | 0.9231 | 0.9130 | 1.0 | 0.9545 |
+
+### What the model actually learned
+
+Recall is perfect (every naman-labeled test photo is still recognized as
+naman), but precision is the honest number here: 4 of the 10 held-out
+`not_naman` photos were still misclassified as naman, some with high
+confidence — including a plain hallway photo, a close-up of food in a pan,
+and a dark, empty playground swing. These aren't ambiguous borderline shots
+the way earlier test errors were (e.g. a selfie that looks like both a
+portrait and a biking photo); they're generic scenes with no obvious visual
+connection to the positive set. I checked whether this was just an
+overfitting artifact (weight decay and inverse-frequency class balancing
+were both tried, and a decay sweep) and it only closed part of the gap.
+
+The more likely explanation is architectural, not a bug: a *linear* probe
+has to find a single direction in feature space that unifies five visually
+disjoint categories (portraits, bikes, art, food, outdoor scenes) as one
+class. With only 40 real negative training examples to constrain that
+direction, the boundary it lands on is broader than "things that look like
+me" — plausibly something closer to "photos with the incidental visual
+texture of my personal camera roll" (indoor phone-camera lighting, framing
+habits, HDR/color processing), which a hallway or a food photo can
+accidentally share. In other words: the fine-tune is doing exactly what was
+asked — finding a literal visual similarity across a personally-curated,
+sentimentally-coherent-but-visually-heterogeneous set of photos — and what
+it found is not the same thing a person would point to. That's the
+interesting result, not a failure to fix.
+
+### Retraining
+
+Re-run `python train_naman_classifier.py` any time the source photos change
+— it pools whatever folders exist under `training_data/` (except
+`not_naman/`) and regenerates `weights/naman_head.pt` and
+`metrics/naman_finetune_metrics.csv` from scratch, deterministically, given
+the same input files.
+
+**Weights** (`weights/`):
+
+- `googlenet_imagenet1000_original.pt` — the untouched, pristine pretrained
+  GoogLeNet backbone (state dict + category list), saved before any naman
+  training, in case you want to roll back to a pure 1000-class model.
+- `naman_head.pt` — the trained naman head (`Linear(1024, 1)` state dict) plus
+  metadata (`backbone_model_name`, `feature_dim`, `naman_class_index`, and a
+  copy of the original `fc` weights it was trained against).
+
+`app.py`'s `load_model()` loads `weights/naman_head.pt` automatically if
+present and its `backbone_model_name` matches the currently loaded backbone
+(GoogLeNet by default); if you switch to the ResNet-50 fallback, the naman
+head is skipped with a log message (it was trained on GoogLeNet's 1024-dim
+features, which don't match ResNet-50's 2048-dim ones) and the app runs with
+the plain 1000-class output until a ResNet-50-specific head is trained.
+
 ## Files
 
 ```
-app.py                 Flask backend: model loading, spectral parameterization,
-                        transform-robust optimization loop, SSE streaming, API
-templates/index.html   Page structure
-static/styles.css      Styling
-static/app.js          Frontend logic: class search, EventSource handling, canvas drawing
-requirements.txt       Python dependencies
+app.py                      Flask backend: model loading, naman-head wiring,
+                             spectral parameterization, transform-robust
+                             optimization loop, SSE streaming, API
+naman_class.py               AugmentedFC: appends the trained naman head onto
+                             the frozen backbone's output, shared by app.py
+                             and the training script
+train_naman_classifier.py    Trains the naman linear probe, writes weights/
+                             and metrics/
+templates/index.html        Page structure
+static/styles.css           Styling
+static/app.js               Frontend logic: class search, EventSource handling, canvas drawing
+requirements.txt            Python dependencies
+weights/                    Saved backbone + naman-head weights (see above)
+metrics/                    Training/test accuracy metrics CSV
+training_data/               Source photos: every folder is a positive "naman"
+                             example except not_naman/, the negative class
 ```

@@ -1,0 +1,3 @@
+split,n_naman,n_negative,true_positive,false_negative,true_negative,false_positive,accuracy,precision,recall,f1
+train,166,40,166,0,30,10,0.9515,0.9432,1.0,0.9708
+test,42,10,42,0,6,4,0.9231,0.913,1.0,0.9545

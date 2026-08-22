@@ -69,14 +69,14 @@
         opt.value = name;
         classList.appendChild(opt);
       });
-      classHint.textContent = `${data.categories.length} classes loaded (${data.model})`;
-      modelNameEl.textContent = `Model: ${data.model}`;
+      classHint.textContent = `${data.categories.length} classes`;
+      modelNameEl.textContent = data.model;
       if (data.categories.length) {
         classInput.value = data.categories[0];
       }
     } catch (err) {
-      classHint.textContent = "Failed to load classes.";
-      showError(`Could not load class list: ${err.message}`);
+      classHint.textContent = "failed to load classes";
+      showError(`could not load class list: ${err.message}`);
     }
   }
 
@@ -91,7 +91,7 @@
   function setRunningState(isRunning) {
     generateBtn.disabled = isRunning;
     stopBtn.disabled = !isRunning;
-    canvasStatus.textContent = isRunning ? "Running…" : "Idle";
+    canvasStatus.textContent = isRunning ? "running" : "idle";
   }
 
   function drawFrame(dataUrl) {
@@ -109,7 +109,7 @@
 
     const targetIdx = resolveClassIndex();
     if (targetIdx === null) {
-      showError("Pick a valid class from the list.");
+      showError("invalid class");
       return;
     }
 

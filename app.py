@@ -16,6 +16,7 @@ import base64
 import io
 import json
 import math
+import os
 
 import numpy as np
 import torch
@@ -23,7 +24,11 @@ import torch.nn.functional as F
 from flask import Flask, Response, jsonify, render_template, request, stream_with_context
 from PIL import Image
 
+from naman_class import attach_naman_head
+
 app = Flask(__name__)
+
+NAMAN_HEAD_WEIGHTS_PATH = os.path.join("weights", "naman_head.pt")
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 IMAGENET_MEAN = torch.tensor([0.485, 0.456, 0.406], device=DEVICE).view(1, 3, 1, 1)
@@ -53,31 +58,65 @@ MODEL = None
 CATEGORIES = None
 
 
-def load_model():
-    """Load a frozen pretrained ImageNet classifier. GoogLeNet by default,
-    falling back to ResNet-50 if GoogLeNet's weights can't be fetched."""
-    global MODEL_NAME, MODEL, CATEGORIES
+def load_backbone():
+    """Load a frozen pretrained ImageNet classifier with no naman head
+    attached — always the pristine 1000-class model. GoogLeNet by default,
+    falling back to ResNet-50 if GoogLeNet's weights can't be fetched.
 
+    Kept separate from load_model() so callers that need a guaranteed-clean
+    backbone (chiefly train_naman_classifier.py) never accidentally get one
+    that already has a naman head wrapped onto its fc layer."""
     try:
         from torchvision.models import GoogLeNet_Weights, googlenet
 
         weights = GoogLeNet_Weights.DEFAULT
         model = googlenet(weights=weights)
-        MODEL_NAME = "googlenet"
-        CATEGORIES = weights.meta["categories"]
+        model_name = "googlenet"
+        categories = list(weights.meta["categories"])
     except Exception as exc:  # noqa: BLE001 - deliberate broad fallback
         print(f"[app] Failed to load googlenet ({exc}); falling back to resnet50")
         from torchvision.models import ResNet50_Weights, resnet50
 
         weights = ResNet50_Weights.DEFAULT
         model = resnet50(weights=weights)
-        MODEL_NAME = "resnet50"
-        CATEGORIES = weights.meta["categories"]
+        model_name = "resnet50"
+        categories = list(weights.meta["categories"])
 
     model.eval()
     for param in model.parameters():
         param.requires_grad_(False)
     model.to(DEVICE)
+
+    return model, model_name, categories
+
+
+def load_model():
+    """Load the frozen backbone and, if available, bolt on the fine-tuned
+    "naman" class. See train_naman_classifier.py / naman_class.py. The
+    original 1000-class fc layer is preserved untouched inside AugmentedFC
+    (wrapped, not overwritten) and the naman head is frozen too, so the
+    model stays fully frozen for the activation-maximization use case."""
+    global MODEL_NAME, MODEL, CATEGORIES
+
+    model, MODEL_NAME, CATEGORIES = load_backbone()
+
+    if os.path.exists(NAMAN_HEAD_WEIGHTS_PATH):
+        checkpoint = torch.load(NAMAN_HEAD_WEIGHTS_PATH, map_location=DEVICE)
+        if checkpoint.get("backbone_model_name") == MODEL_NAME:
+            naman_head = attach_naman_head(
+                model,
+                checkpoint["feature_dim"],
+                head_state_dict=checkpoint["naman_head_state_dict"],
+                device=DEVICE,
+            )
+            for param in naman_head.parameters():
+                param.requires_grad_(False)
+            CATEGORIES = CATEGORIES + ["naman"]
+        else:
+            print(
+                f"[app] naman_head.pt was trained for '{checkpoint.get('backbone_model_name')}', "
+                f"but the active backbone is '{MODEL_NAME}'; skipping the naman class"
+            )
 
     MODEL = model
     print(f"[app] Loaded {MODEL_NAME} on {DEVICE} with {len(CATEGORIES)} classes")

@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Raw personal photos used to train the naman class — kept local only.
+# The trained weights derived from them (weights/) are still tracked.
+training_data/
